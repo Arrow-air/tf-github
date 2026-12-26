@@ -17,7 +17,8 @@ data "github_repository" "template" {
 }
 
 data "github_team" "owner" {
-  slug = var.owner_team
+  count = var.owner_team == null ? 0 : 1
+  slug  = var.owner_team
 }
 
 resource "github_repository" "repository" {
@@ -88,7 +89,7 @@ resource "github_team_repository" "admin" {
 }
 
 resource "github_team_repository" "maintainer" {
-  for_each = toset(distinct(concat([data.github_team.owner.name], tolist(var.collaborators.maintainers))))
+  for_each = toset(concat(data.github_team.owner[*].name, tolist(var.collaborators.maintainers)))
 
   repository = github_repository.repository.name
   team_id    = each.key

@@ -62,7 +62,7 @@ variable "template" {
 }
 
 variable "owner_team" {
-  description = "The GitHub team to be used. Will be added to admins for private repositories and added in the CODEOWNERS file for public repositories."
+  description = "Team granted maintain access in addition to explicit collaborators. Use null to grant no team by default."
   type        = string
 }
 

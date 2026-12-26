@@ -41,6 +41,11 @@ locals {
   }
 
   tf = {
+    # Reviewers must already have write access. CODEOWNERS grants no permissions.
+    template_files = {
+      ".github/CODEOWNERS" = "templates/tf-access/.github/CODEOWNERS"
+    }
+
     repos = {
       "onboarding" = {
         description = "users and groups for resources manageable by Terraform"
@@ -111,8 +116,9 @@ module "repository_tf" {
   name        = format("tf-%s", each.key)
   description = format("Arrow Terraform - %s", each.value.description)
 
-  # Settings with defaults
-  owner_team            = each.value.owner_team
+  # Only org owners should write to tf-github and tf-onboarding. Do not
+  # inherit project team access or change team memberships on other repos.
+  owner_team            = null
   visibility            = each.value.visibility
   default_branch        = each.value.default_branch
   webhooks              = each.value.webhooks
@@ -121,16 +127,12 @@ module "repository_tf" {
   repository_files = merge(
     local.terraform_default.files,
     try(each.value.files, {}),
-    { for file, path in local.terraform_default.template_files :
-      file => { content = templatefile(path, { owner_team = each.value.owner_team, name = format("tf-%s", each.key), project = each.value.project }) }
+    { for file, path in merge(local.terraform_default.template_files, local.tf.template_files) :
+      file => { content = templatefile(path, { name = format("tf-%s", each.key), project = each.value.project }) }
     }
   )
 
   seeded_repository_files = local.seeded_files
-
-  collaborators = {
-    maintainers = ["services"]
-  }
 
   default_branch_protection_settings = each.value.default_branch_protection_settings
 }
