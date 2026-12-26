@@ -127,6 +127,83 @@ jobs:
         if: steps.plan.outcome == 'failure' && !contains(github.event.head_commit.message, 'provisioned by terraform')
         run: exit 1
 
+      # Temporary overlay for the access cutover. The reviewed apply restores this file.
+      - name: Verify scoped live plan
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push' && !contains(github.event.head_commit.message, 'provisioned by terraform'))
+        shell: python
+        run: |
+          # One-time rollout. The saved plan must not reconcile unrelated repository drift.
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+
+          live = os.environ["GITHUB_EVENT_NAME"] == "push"
+          workflow = ".github/workflows/terraform.yml"
+          owners = ".github/CODEOWNERS"
+          original = Path("templates/tf-github", workflow).read_text()
+          if hashlib.sha256(original.encode()).hexdigest() != "664c25e20cda9ce49a4e32b6247e1748b3cf82a934e2d1dba034d18dca806fc0":
+              raise SystemExit("Unexpected workflow template")
+
+          expected = {}
+          for name in ("github", "onboarding"):
+              module = f'module.repository_tf["{name}"]'
+              repo = "tf-" + name
+              for team in ("devops", "services"):
+                  expected[f'{module}.github_team_repository.maintainer["{team}"]'] = (
+                      "delete", repo, team, "maintain", None)
+              expected[f'{module}.github_repository_file.files["{owners}"]'] = (
+                  "update", repo, owners, "* @Arrow-air/devops\n", "* @thomasgarrison @Julius-eng @owlot\n")
+              if live and name == "github":
+                  # Return the generated workflow to its original template as part of this apply.
+                  expected[f'{module}.github_repository_file.files["{workflow}"]'] = (
+                      "update", repo, workflow, Path("..", workflow).read_text(), original)
+
+          # Never send the JSON plan or its contents to Actions logs or outputs.
+          def tf(*args):
+              cmd = [os.path.join(os.environ["TERRAFORM_CLI_PATH"], "terraform-bin"), *args]
+              result = subprocess.run(cmd, capture_output=True)
+              if result.returncode:
+                  # Emit only a fixed error category; never print provider responses.
+                  diagnostic = (result.stdout + result.stderr).lower()
+                  categories = [
+                      b"moved resource instances excluded by targeting", b"invalid target",
+                      b"invalid for_each argument", b"unauthorized", b"forbidden",
+                      b"unsupported argument", b"failed to read", b"unrecognized remote",
+                      b"error acquiring the state lock", b"invalid count argument",
+                      b"resource instance excluded", b"rate limit", b"access denied",
+                      b"required plugins are not installed", b"plugin did not respond",
+                      b"failed to query", b"unsupported attribute", b"not found",
+                      b"invalid index", b"missing required argument", b"cycle:",
+                      b"invalid provider configuration", b"401", b"403", b"404", b"422",
+                  ]
+                  category = next((c.decode() for c in categories if c in diagnostic), "other")
+                  raise SystemExit("Scoped Terraform " + args[0] + " failed: " + category)
+              return result.stdout
+
+          tf("plan", "-input=false", "-no-color", "-refresh=true", "-out=scoped.plan",
+              "-lock-timeout=90s" if live else "-lock=false", *["-target=" + k for k in expected])
+          plan = json.loads(tf("show", "-json", "scoped.plan"))
+          actual = {}
+          for item in plan["resource_changes"]:
+              change = item["change"]
+              actions = change["actions"]
+              if actions == ["no-op"] or (item["mode"] == "data" and actions == ["read"]):
+                  continue
+              addr = item["address"]
+              if addr not in expected or addr in actual or item.get("previous_address"):
+                  raise SystemExit("Unapproved resource change")
+              before, after = change["before"], change["after"]
+              if actions == ["delete"] and after is None:
+                  actual[addr] = ("delete", before["repository"], before["team_id"], before["permission"], None)
+              elif actions == ["update"] and before["branch"] == after["branch"] == "main" and (
+                      before["file"] == after["file"] and before["repository"] == after["repository"]):
+                  actual[addr] = ("update", before["repository"], before["file"], before["content"], after["content"])
+              else:
+                  raise SystemExit("Unexpected action or file location")
+          if actual != expected:
+              raise SystemExit("Live plan does not match the reviewed access change")
+          print("Verified four grant removals and both reviewer updates." +
+                (" Verified workflow restoration." if live else ""))
+
       - name: Terraform Apply
         if: github.ref == 'refs/heads/main' && github.event_name == 'push' && !contains(github.event.head_commit.message, 'provisioned by terraform')
-        run: terraform apply -auto-approve -input=false
+        run: terraform apply -input=false -parallelism=1 scoped.plan

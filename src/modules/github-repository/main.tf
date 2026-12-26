@@ -88,7 +88,10 @@ resource "github_team_repository" "admin" {
 }
 
 resource "github_team_repository" "maintainer" {
-  for_each = toset(distinct(concat([data.github_team.owner.name], tolist(var.collaborators.maintainers))))
+  for_each = toset(concat(
+    var.grant_owner_team_maintain ? [data.github_team.owner.name] : [],
+    tolist(var.collaborators.maintainers)
+  ))
 
   repository = github_repository.repository.name
   team_id    = each.key
