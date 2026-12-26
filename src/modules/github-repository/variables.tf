@@ -62,8 +62,15 @@ variable "template" {
 }
 
 variable "owner_team" {
-  description = "Team granted maintain access in addition to explicit collaborators. Use null to grant no team by default."
+  description = "The owner team, granted maintain access by default."
   type        = string
+}
+
+variable "grant_owner_team_maintain" {
+  description = "Grant maintain access to the owner team in addition to explicit collaborators."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "collaborators" {

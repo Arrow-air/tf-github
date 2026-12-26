@@ -118,11 +118,12 @@ module "repository_tf" {
 
   # Only org owners should write to tf-github and tf-onboarding. Do not
   # inherit project team access or change team memberships on other repos.
-  owner_team            = null
-  visibility            = each.value.visibility
-  default_branch        = each.value.default_branch
-  webhooks              = each.value.webhooks
-  terraform_app_node_id = local.arrow_release_automation_node_id
+  owner_team                = each.value.owner_team
+  grant_owner_team_maintain = false
+  visibility                = each.value.visibility
+  default_branch            = each.value.default_branch
+  webhooks                  = each.value.webhooks
+  terraform_app_node_id     = local.arrow_release_automation_node_id
 
   repository_files = merge(
     local.terraform_default.files,
